@@ -123,11 +123,33 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
+def _is_valid_api_key(key: str) -> bool:
+    """Return True if an API key is non-empty and not the example placeholder."""
+    cleaned = (key or "").strip()
+    return bool(cleaned) and cleaned != "your_gemini_api_key_here"
+
+
+def _get_server_gemini_key() -> str:
+    """Resolve Gemini API key from environment or Streamlit Secrets without exposing it to the UI."""
+    if _is_valid_api_key(GEMINI_API_KEY):
+        return GEMINI_API_KEY.strip()
+    env_key = os.getenv("GEMINI_API_KEY", "")
+    if _is_valid_api_key(env_key):
+        return env_key.strip()
+    try:
+        secret_key = st.secrets.get("GEMINI_API_KEY", "")
+        if _is_valid_api_key(secret_key):
+            return str(secret_key).strip()
+    except Exception:
+        pass
+    return ""
+
+
 # Initialize Session State
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
 if "gemini_key_override" not in st.session_state:
-    st.session_state.gemini_key_override = GEMINI_API_KEY
+    st.session_state.gemini_key_override = ""
 
 
 @st.cache_resource
@@ -171,16 +193,20 @@ with st.sidebar:
     
     st.markdown("---")
     st.subheader("⚙️ Configuration")
+    server_key_available = bool(_get_server_gemini_key())
     user_api_key = st.text_input(
-        "Gemini API Key",
+        "Gemini API Key (Optional Override)" if server_key_available else "Gemini API Key",
         value=st.session_state.gemini_key_override,
         type="password",
-        help="Enter your free Gemini API key from Google AI Studio (aistudio.google.com). Leave default if configured in .env."
+        placeholder="Paste key from aistudio.google.com" if not server_key_available else "Using server secret (override here)",
+        help="Enter your free Gemini API key from Google AI Studio (aistudio.google.com). Leave blank if configured in .env or Streamlit Secrets."
     )
     if user_api_key != st.session_state.gemini_key_override:
         st.session_state.gemini_key_override = user_api_key
         st.cache_resource.clear()
         st.success("API Key updated!")
+    elif server_key_available and not st.session_state.gemini_key_override:
+        st.caption("✅ Server Gemini API key configured.")
 
     st.markdown("---")
     st.caption(f"**Version**: {APP_VERSION}")
@@ -494,10 +520,10 @@ elif selected_page == "📊 Model Performance & Fairness":
 
     with c_img1:
         if roc_img.exists():
-            st.image(str(roc_img), caption="Receiver Operating Characteristic (ROC) Comparison", use_column_width=True)
+            st.image(str(roc_img), caption="Receiver Operating Characteristic (ROC) Comparison", use_container_width=True)
     with c_img2:
         if pr_img.exists():
-            st.image(str(pr_img), caption="Precision-Recall Curve Comparison (Imbalanced Target)", use_column_width=True)
+            st.image(str(pr_img), caption="Precision-Recall Curve Comparison (Imbalanced Target)", use_container_width=True)
 
     # Confusion Matrix & Feature Importance
     st.subheader("3. Clinical Confusion Matrix & Feature Importances")
@@ -507,10 +533,10 @@ elif selected_page == "📊 Model Performance & Fairness":
 
     with c_img3:
         if cm_img.exists():
-            st.image(str(cm_img), caption="Normalized Confusion Matrix (Random Forest)", use_column_width=True)
+            st.image(str(cm_img), caption="Normalized Confusion Matrix (Random Forest)", use_container_width=True)
     with c_img4:
         if fi_img.exists():
-            st.image(str(fi_img), caption="Top 12 Most Important Clinical Features (Gini Importance)", use_column_width=True)
+            st.image(str(fi_img), caption="Top 12 Most Important Clinical Features (Gini Importance)", use_container_width=True)
 
     # Subgroup Fairness Audit
     st.markdown("---")
@@ -567,7 +593,8 @@ elif selected_page == "💬 Healthcare AI Chatbot":
         unsafe_allow_html=True
     )
 
-    chatbot = get_chatbot(api_key=st.session_state.gemini_key_override)
+    active_api_key = st.session_state.gemini_key_override.strip() or _get_server_gemini_key()
+    chatbot = get_chatbot(api_key=active_api_key)
     if chatbot is None:
         st.error("RAG Chatbot could not be initialized.")
         st.stop()
